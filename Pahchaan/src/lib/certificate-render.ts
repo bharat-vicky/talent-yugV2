@@ -62,7 +62,7 @@ export async function renderCertificate(
     color: { dark: "#163f58", light: "#ffffff" },
   });
   const label = Buffer.from(
-    `<svg width="${side}" height="${caption}"><rect width="100%" height="100%" fill="white"/><text x="50%" y="60%" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(caption * 0.45)}" fill="#163f58">SCAN TO VERIFY · TALENTYUG</text></svg>`,
+    `<svg width="${side}" height="${caption}"><rect width="100%" height="100%" fill="white"/><text x="50%" y="60%" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(caption * 0.3)}" fill="#163f58">SCAN TO VERIFY · TALENTYUG</text></svg>`,
   );
   const png = await sharp(image)
     .composite([
