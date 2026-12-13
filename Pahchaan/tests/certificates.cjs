@@ -1,0 +1,296 @@
+/* eslint-disable @typescript-eslint/no-require-imports */
+module.exports = async function ({
+  from,
+  db,
+  test,
+  assert,
+  owner,
+  setSession,
+}) {
+  const sharp = require("sharp"),
+    fs = require("node:fs"),
+    path = require("node:path");
+  const { CertificateService: service } = from(
+    "application/services/CertificateService.ts",
+  );
+  const route = from("app/api/certificates/route.ts"),
+    publicRoute = from("app/api/certificate-verification/[token]/route.ts"),
+    revokeRoute = from("app/api/certificates/[id]/route.ts");
+  const details = {
+    recipient: "Test Recipient",
+    certificateId: "TY/TEST/2026/1",
+    role: "Test Intern",
+    kind: "Internship",
+    startsOn: "2026-08-04",
+    endsOn: "2026-11-04",
+    issuedOn: "2026-11-16",
+    x: 72,
+    y: 73,
+    size: 11,
+  };
+  const source = await sharp(
+    Buffer.from(
+      '<svg width="2700" height="1900"><rect width="100%" height="100%" fill="#fbf5e9"/><rect x="60" y="60" width="2580" height="1780" fill="white" stroke="#174b70" stroke-width="4"/><text x="160" y="240" font-family="sans-serif" font-size="70" fill="#174b70">TalentYug · Certificate of Internship</text><text x="160" y="500" font-size="90">Test Recipient</text><text x="160" y="650" font-size="50">Test Intern · 04 Aug – 04 Nov 2026</text><text x="160" y="1700" font-size="44">TY/TEST/2026/1</text></svg>',
+    ),
+  )
+    .png()
+    .toBuffer();
+  const req = (body, origin = "http://localhost:3000") =>
+    new Request(origin + "/pahchaan/api/certificates", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", origin },
+      body: JSON.stringify(body),
+    });
+  const admin = {
+    user: {
+      id: owner.id,
+      email: "bharatvicky90@gmail.com",
+      emailVerified: true,
+    },
+  };
+  let record;
+  try {
+    await test("Certificate issuer denies anonymous, ordinary owners and unverified admin accounts", async () => {
+      for (const session of [
+        null,
+        {
+          user: {
+            id: owner.id,
+            email: "owner@example.com",
+            emailVerified: true,
+          },
+        },
+        {
+          user: {
+            id: owner.id,
+            email: "bharatvicky90@gmail.com",
+            emailVerified: false,
+          },
+        },
+      ]) {
+        setSession(session);
+        assert(
+          [401, 403].includes(
+            (
+              await route.GET(
+                new Request("http://localhost/pahchaan/api/certificates"),
+              )
+            ).status,
+          ),
+        );
+        assert([401, 403].includes((await route.POST(req({}))).status));
+      }
+      setSession(admin);
+      assert.equal(
+        (await route.POST(req({}, "https://attacker.example"))).status,
+        403,
+      );
+    });
+    await test("Certificate preview validates actual image bytes and leaves no issued record", async () => {
+      setSession(admin);
+      const before = await db.collection("certificates").countDocuments();
+      const response = await route.POST(
+        req({ source: source.toString("base64"), details, preview: true }),
+      );
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("content-type"), "image/png");
+      assert.equal(
+        await db.collection("certificates").countDocuments(),
+        before,
+      );
+      assert.equal(
+        (
+          await route.POST(
+            req({
+              source: Buffer.from("<svg/>").toString("base64"),
+              details,
+              preview: true,
+            }),
+          )
+        ).status,
+        400,
+      );
+      assert.equal(
+        (
+          await route.POST(
+            req({
+              source: source.toString("base64"),
+              details: { ...details, x: 95 },
+              preview: true,
+            }),
+          )
+        ).status,
+        400,
+      );
+      assert.equal(
+        (
+          await route.POST(
+            req({
+              source: source.toString("base64"),
+              details: { ...details, endsOn: "2026-02-30" },
+              preview: true,
+            }),
+          )
+        ).status,
+        400,
+      );
+    });
+    await test("Certificate issuance stores immutable PNG and PDF linked by an unguessable QR", async () => {
+      setSession(admin);
+      const response = await route.POST(
+        req({ source: source.toString("base64"), details }),
+      );
+      assert.equal(response.status, 201);
+      record = await response.json();
+      assert(/^[a-f0-9]{64}$/.test(record.token));
+      assert(
+        record.verificationUrl.endsWith("/pahchaan/verify/" + record.token),
+      );
+      const png = await service.file(record.token, "png"),
+        pdf = await service.file(record.token, "pdf");
+      assert.equal((await sharp(png).metadata()).width, 2700);
+      assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+      fs.mkdirSync(path.join(__dirname, "../docs/test-results"), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(__dirname, "../docs/test-results/certificate-test.png"),
+        png,
+      );
+      fs.writeFileSync(
+        path.join(__dirname, "../docs/test-results/certificate-test.pdf"),
+        pdf,
+      );
+      fs.writeFileSync(
+        path.join(__dirname, "../docs/test-results/certificate-fixture.png"),
+        source,
+      );
+      fs.writeFileSync(
+        path.join(
+          __dirname,
+          "../docs/test-results/certificate-expected-url.txt",
+        ),
+        record.verificationUrl,
+      );
+      assert.equal(
+        (await route.POST(req({ source: source.toString("base64"), details })))
+          .status,
+        409,
+      );
+      assert.equal(
+        await db
+          .collection("certificates")
+          .countDocuments({ certificateId: details.certificateId }),
+        1,
+      );
+    });
+    await test("Public certificate verification needs its exact token and exposes no administrator data", async () => {
+      setSession(null);
+      const context = { params: Promise.resolve({ token: record.token }) };
+      const response = await publicRoute.GET(
+        new Request("http://localhost/"),
+        context,
+      );
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.recipient, details.recipient);
+      assert.equal(data.status, "active");
+      for (const key of [
+        "token",
+        "createdBy",
+        "sourceHash",
+        "revocationReason",
+        "png",
+        "pdf",
+      ])
+        assert(!(key in data));
+      assert(response.headers.get("x-robots-tag").includes("noindex"));
+      assert(response.headers.get("cache-control").includes("no-store"));
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+      assert.equal(
+        (
+          await publicRoute.GET(
+            new Request("http://localhost/?format=png"),
+            context,
+          )
+        ).status,
+        200,
+      );
+      assert.equal(
+        (
+          await publicRoute.GET(new Request("http://localhost/"), {
+            params: Promise.resolve({ token: record.id }),
+          })
+        ).status,
+        404,
+      );
+      assert.equal(
+        (
+          await publicRoute.GET(new Request("http://localhost/"), {
+            params: Promise.resolve({ token: "a".repeat(64) }),
+          })
+        ).status,
+        404,
+      );
+    });
+    await test("Stored artifact corruption is rejected instead of served as official", async () => {
+      const { Binary, ObjectId } = require("mongodb"),
+        id = new ObjectId(record.id);
+      const stored = await db.collection("certificates").findOne({ _id: id });
+      await db
+        .collection("certificates")
+        .updateOne(
+          { _id: id },
+          { $set: { png: new Binary(Buffer.from("tampered")) } },
+        );
+      await assert.rejects(
+        () => service.file(record.token, "png"),
+        /integrity/,
+      );
+      await db
+        .collection("certificates")
+        .updateOne({ _id: id }, { $set: { png: stored.png } });
+    });
+    await test("Only the designated admin can revoke; revoked QR stays visible but files stop serving", async () => {
+      const context = { params: Promise.resolve({ id: record.id }) };
+      setSession({
+        user: { id: owner.id, email: "owner@example.com", emailVerified: true },
+      });
+      assert.equal(
+        (await revokeRoute.PATCH(req({ reason: "Test correction" }), context))
+          .status,
+        403,
+      );
+      setSession(admin);
+      assert.equal(
+        (await revokeRoute.PATCH(req({ reason: "Test correction" }), context))
+          .status,
+        200,
+      );
+      assert.equal(
+        (await revokeRoute.PATCH(req({ reason: "Repeated request" }), context))
+          .status,
+        200,
+      );
+      const result = await service.verify(record.token);
+      assert.equal(result.status, "revoked");
+      assert(!result.revocationReason);
+      for (const format of ["png", "pdf"])
+        await assert.rejects(
+          () => service.file(record.token, format),
+          /revoked/,
+        );
+      assert((await service.file(record.token, "pdf", true)).length > 100);
+      const stored = await db
+        .collection("certificates")
+        .findOne({ token: record.token });
+      assert.equal(stored.revokedBy, owner.id);
+      assert.equal(stored.revocationReason, "Test correction");
+    });
+  } finally {
+    setSession(null);
+    await db
+      .collection("certificates")
+      .deleteMany({ certificateId: details.certificateId });
+  }
+};

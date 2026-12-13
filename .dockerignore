@@ -32,3 +32,6 @@ docs/AUTH-REVIEW.md
 **/*.sqlite3
 **/*.db
 **/*.bak
+
+# Private certificate source artwork must never be published with application code.
+/certificates/*

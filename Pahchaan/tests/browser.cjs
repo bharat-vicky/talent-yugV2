@@ -132,6 +132,7 @@ module.exports=async function browserChecks({base,db,test,assert,event,a,second,
    const user=await db.collection('users').findOne({email:'browser-signup@example.com'});assert(user);assert(!user.emailVerified);await signup.goto(base+'/dashboard');await signup.waitForURL('**/login?**');
   });
   await anon.close();
+  await require("./certificates-browser.cjs")({browser,base,db,test,assert,password});
  }finally{await browser.close();}
 };
 

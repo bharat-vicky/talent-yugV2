@@ -12,7 +12,7 @@ export function safeAuthDestination(
     if (url.origin !== new URL(origin).origin || url.username || url.password)
       return fallback;
     if (
-      !/^\/pahchaan\/(dashboard|onboarding|events|workspace|profile|templates|invite|invites)(\/|$)/.test(
+      !/^\/pahchaan\/(dashboard|onboarding|events|workspace|profile|templates|invite|invites|certificates)(\/|$)/.test(
         url.pathname,
       )
     )

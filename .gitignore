@@ -71,3 +71,6 @@ Desktop.ini
 *.dump
 *.mongodump
 *.tgz
+
+# Private certificate source artwork must never be published with application code.
+/certificates/*

@@ -6,6 +6,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: '*',
       allow: '/',
+      disallow: ['/pahchaan/verify/', '/pahchaan/certificates', '/pahchaan/api/certificates', '/pahchaan/api/certificate-verification/'],
     },
     sitemap: appUrl('/sitemap.xml'),
   }
