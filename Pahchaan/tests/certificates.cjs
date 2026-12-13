@@ -290,6 +290,54 @@ module.exports = async function ({
         .collection("certificates")
         .updateOne({ _id: id }, { $set: { png: stored.png } });
     });
+    await test("Certificate deletion rejects anonymous users, other owners, active records and cross-origin requests", async () => {
+      const context = { params: Promise.resolve({ id: record.id }) };
+      for (const session of [
+        null,
+        {
+          user: {
+            id: owner.id,
+            email: "owner@example.com",
+            emailVerified: true,
+          },
+        },
+      ]) {
+        setSession(session);
+        assert(
+          [401, 403].includes(
+            (
+              await revokeRoute.DELETE(
+                req({ confirmationId: details.certificateId }),
+                context,
+              )
+            ).status,
+          ),
+        );
+      }
+      setSession(admin);
+      assert.equal(
+        (
+          await revokeRoute.DELETE(
+            req(
+              { confirmationId: details.certificateId },
+              "https://attacker.example",
+            ),
+            context,
+          )
+        ).status,
+        403,
+      );
+      assert.equal(
+        (
+          await revokeRoute.DELETE(
+            req({ confirmationId: details.certificateId }),
+            context,
+          )
+        ).status,
+        409,
+      );
+      assert(await service.verify(record.token));
+    });
     await test("Only the designated admin can revoke; revoked QR stays visible but files stop serving", async () => {
       const context = { params: Promise.resolve({ id: record.id }) };
       setSession({
@@ -325,6 +373,108 @@ module.exports = async function ({
         .findOne({ token: record.token });
       assert.equal(stored.revokedBy, owner.id);
       assert.equal(stored.revocationReason, "Test correction");
+    });
+    await test("Deleting a revoked certificate frees its ID, purges revisions and permanently invalidates its old QR", async () => {
+      const { ObjectId } = require("mongodb");
+      setSession(admin);
+      const context = { params: Promise.resolve({ id: record.id }) };
+      await db.collection("certificate_artifact_revisions").insertMany([
+        {
+          certificateRecordId: new ObjectId(record.id),
+          testMarker: "delete-test",
+        },
+        { certificateRecordId: new ObjectId(), testMarker: "delete-test" },
+      ]);
+      try {
+        assert.equal(
+          (
+            await revokeRoute.DELETE(
+              req({ confirmationId: "WRONG-ID" }),
+              context,
+            )
+          ).status,
+          400,
+        );
+        assert(await service.verify(record.token));
+        const transaction = from("infrastructure/transaction.ts");
+        const originalCollection = transaction.collection;
+        try {
+          transaction.collection = async (name) =>
+            name === "certificate_artifact_revisions"
+              ? {
+                  deleteMany: async () => {
+                    throw new Error("Revision cleanup fixture failure");
+                  },
+                }
+              : originalCollection(name);
+          await assert.rejects(
+            () => service.deleteRevoked(record.id, details.certificateId),
+            /fixture failure/,
+          );
+        } finally {
+          transaction.collection = originalCollection;
+        }
+        assert.equal((await service.verify(record.token)).status, "revoked");
+        assert.equal(
+          await db
+            .collection("certificate_artifact_revisions")
+            .countDocuments({ testMarker: "delete-test" }),
+          2,
+        );
+        assert.equal(
+          (
+            await revokeRoute.DELETE(
+              req({ confirmationId: details.certificateId }),
+              context,
+            )
+          ).status,
+          200,
+        );
+        assert.equal(await service.verify(record.token), null);
+        for (const format of ["png", "pdf"])
+          await assert.rejects(
+            () => service.file(record.token, format, true),
+            /unavailable/,
+          );
+        assert.equal(
+          await db
+            .collection("certificate_artifact_revisions")
+            .countDocuments({ certificateRecordId: new ObjectId(record.id) }),
+          0,
+        );
+        assert.equal(
+          await db
+            .collection("certificate_artifact_revisions")
+            .countDocuments({ testMarker: "delete-test" }),
+          1,
+        );
+        const replacement = await service.issue(owner.id, source, details);
+        assert.notEqual(replacement.token, record.token);
+        assert.notEqual(replacement.id, record.id);
+        assert.equal(
+          (await service.verify(replacement.token)).certificateId,
+          details.certificateId,
+        );
+        assert.equal(await service.verify(record.token), null);
+        // A stale delete request cannot delete the replacement sharing this ID.
+        assert.equal(
+          (
+            await revokeRoute.DELETE(
+              req({ confirmationId: details.certificateId }),
+              context,
+            )
+          ).status,
+          404,
+        );
+        assert.equal(
+          (await service.verify(replacement.token)).status,
+          "active",
+        );
+      } finally {
+        await db
+          .collection("certificate_artifact_revisions")
+          .deleteMany({ testMarker: "delete-test" });
+      }
     });
   } finally {
     setSession(null);

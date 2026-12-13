@@ -25,3 +25,26 @@ export async function PATCH(
     return httpError(error);
   }
 }
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  try {
+    await certificateAdmin();
+    checkOrigin(request);
+    const body = z
+      .object({ confirmationId: z.string().trim().min(2).max(100) })
+      .parse(await readJson(request, 4096));
+    await CertificateService.deleteRevoked(
+      (await params).id,
+      body.confirmationId,
+    );
+    return Response.json(
+      { status: "deleted" },
+      { headers: certificateHeaders },
+    );
+  } catch (error) {
+    return httpError(error);
+  }
+}

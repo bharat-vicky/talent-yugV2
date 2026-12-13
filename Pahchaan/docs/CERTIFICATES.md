@@ -31,3 +31,7 @@ The registry is implemented in the existing Pahchaan backend so the static marke
 ## QR caption rendering
 
 The fixed caption is SVG path artwork. It contains no SVG text nodes and requires no system fonts, font downloads or font configuration in Docker. This prevents missing-glyph boxes in both PNG and PDF exports on slim Linux servers. Previously issued files retain their original bytes until an explicitly authorised, audited rendering correction; old downloaded copies must be replaced with fresh downloads.
+
+## Permanently remove an incorrectly issued certificate
+
+Only the designated administrator can delete a revoked certificate. Choose Delete certificate, type its exact certificate ID and confirm permanent deletion. Active certificates must be revoked first. The record, PNG/PDF and stored artifact revisions are removed in one transaction. Previously downloaded files cannot be recalled, but their old QR stops finding any record. The ID becomes available for a replacement; its newly generated QR is different and must be redistributed. No live certificate is deleted automatically by this feature.

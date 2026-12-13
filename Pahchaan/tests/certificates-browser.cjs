@@ -10,17 +10,15 @@ module.exports = async function ({
   const fs = require("node:fs"),
     path = require("node:path"),
     { ObjectId } = require("mongodb");
-  const admin = await db
-    .collection("users")
-    .insertOne({
-      email: "bharatvicky90@gmail.com",
-      normalizedEmail: "bharatvicky90@gmail.com",
-      name: "Certificate administrator",
-      emailVerified: new Date(),
-      passwordHash: await require("bcrypt").hash(password, 12),
-      sessionVersion: 1,
-      createdAt: new Date(),
-    });
+  const admin = await db.collection("users").insertOne({
+    email: "bharatvicky90@gmail.com",
+    normalizedEmail: "bharatvicky90@gmail.com",
+    name: "Certificate administrator",
+    emailVerified: new Date(),
+    passwordHash: await require("bcrypt").hash(password, 12),
+    sessionVersion: 1,
+    createdAt: new Date(),
+  });
   const context = await browser.newContext(),
     page = await context.newPage(),
     anonymous = await browser.newContext(),
@@ -198,6 +196,79 @@ module.exports = async function ({
           "Replaced test certificate",
         ),
       );
+    });
+    await test("BROWSER revoked certificates require typed deletion confirmation and can be reissued with a new QR", async () => {
+      await page
+        .getByRole("button", { name: "Delete certificate", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog");
+      await dialog.waitFor();
+      const confirm = dialog.getByRole("button", {
+        name: "Permanently delete",
+        exact: true,
+      });
+      assert(await confirm.isDisabled());
+      await page.locator("#delete-certificate-confirmation").fill("wrong");
+      assert(await confirm.isDisabled());
+      await page
+        .locator("#delete-certificate-confirmation")
+        .fill(record.certificateId);
+      await page.screenshot({
+        path: path.join(
+          __dirname,
+          "../docs/test-results/certificate-delete-confirmation.png",
+        ),
+        fullPage: true,
+      });
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+      assert(
+        await db
+          .collection("certificates")
+          .findOne({ _id: new ObjectId(record.id) }),
+      );
+      await page
+        .getByRole("button", { name: "Delete certificate", exact: true })
+        .click();
+      await page
+        .locator("#delete-certificate-confirmation")
+        .fill(record.certificateId);
+      const deleted = page.waitForResponse(
+        (r) =>
+          r.request().method() === "DELETE" &&
+          r.url().endsWith("/api/certificates/" + record.id),
+      );
+      await page
+        .getByRole("button", { name: "Permanently delete", exact: true })
+        .click();
+      assert.equal((await deleted).status(), 200);
+      await page
+        .getByText("No certificates issued yet.", { exact: true })
+        .waitFor();
+      const oldToken = record.token;
+      assert.equal(
+        (
+          await verifier.request.get(
+            base + "/api/certificate-verification/" + oldToken,
+          )
+        ).status(),
+        404,
+      );
+      const issued = page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" &&
+          r.url().endsWith("/api/certificates"),
+      );
+      await page
+        .getByRole("button", {
+          name: "Confirm & issue certificate",
+          exact: true,
+        })
+        .click();
+      const replacementResponse = await issued;
+      assert.equal(replacementResponse.status(), 201);
+      record = await replacementResponse.json();
+      assert.notEqual(record.token, oldToken);
+      assert.equal(record.certificateId, "TY/TEST/BROWSER/1");
     });
   } finally {
     if (record)

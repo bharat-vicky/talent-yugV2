@@ -2,6 +2,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { CertificateDownload } from "@/components/certificate-download";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import styles from "./certificates.module.css";
 
 type RecordItem = {
@@ -52,6 +58,9 @@ export default function CertificateDashboard({ email }: { email: string }) {
   const [issued, setIssued] = useState<RecordItem | null>(null);
   const [revoking, setRevoking] = useState<RecordItem | null>(null),
     [reason, setReason] = useState("");
+  const [deleting, setDeleting] = useState<RecordItem | null>(null);
+  const [deleteConfirmation, setDeleteConfirmation] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const previewUrl = useRef("");
   const fileRef = useRef<HTMLInputElement>(null);
   useEffect(
@@ -183,6 +192,43 @@ export default function CertificateDashboard({ email }: { email: string }) {
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not revoke certificate.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function deleteCertificate() {
+    if (!deleting || deleteConfirmation.trim() !== deleting.certificateId)
+      return;
+    setBusy(true);
+    setDeleteError("");
+    try {
+      const response = await fetch(
+        `/pahchaan/api/certificates/${deleting.id}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmationId: deleteConfirmation.trim() }),
+        },
+      );
+      if (!response.ok)
+        throw new Error(
+          (await response.json()).error || "Could not delete certificate",
+        );
+      setMessage(
+        `Certificate ${deleting.certificateId} was permanently deleted. You can now issue the corrected certificate with this ID; download and share its new QR.`,
+      );
+      setDeleting(null);
+      setDeleteConfirmation("");
+      setIssued(null);
+      setError("");
+      setPage(1);
+      setRefresh((value) => value + 1);
+    } catch (failure) {
+      setDeleteError(
+        failure instanceof Error
+          ? failure.message
+          : "Could not delete certificate. Try again.",
       );
     } finally {
       setBusy(false);
@@ -506,6 +552,19 @@ export default function CertificateDashboard({ email }: { email: string }) {
                         Revoke certificate
                       </button>
                     )}
+                    {record.status === "revoked" && (
+                      <button
+                        className={styles.danger}
+                        disabled={busy}
+                        onClick={() => {
+                          setDeleting(record);
+                          setDeleteConfirmation("");
+                          setDeleteError("");
+                        }}
+                      >
+                        Delete certificate
+                      </button>
+                    )}
                   </div>
                 </article>
               ))}
@@ -571,10 +630,65 @@ export default function CertificateDashboard({ email }: { email: string }) {
             </div>
           </section>
         )}
+        <Dialog
+          open={!!deleting}
+          onOpenChange={(open) => {
+            if (!open && !busy) setDeleting(null);
+          }}
+        >
+          <DialogContent showCloseButton={!busy}>
+            <DialogTitle>Permanently delete certificate?</DialogTitle>
+            <DialogDescription>
+              Delete {deleting?.recipient}’s revoked certificate (
+              {deleting?.certificateId}), its PNG/PDF files and saved artifact
+              revisions. This cannot be undone. The old QR will no longer
+              verify. You can reuse the certificate ID, but the replacement will
+              receive a new QR link.
+            </DialogDescription>
+            <label
+              htmlFor="delete-certificate-confirmation"
+              className="text-sm"
+            >
+              Type {deleting?.certificateId} to confirm
+            </label>
+            <input
+              id="delete-certificate-confirmation"
+              className="rounded-md border px-3 py-2"
+              value={deleteConfirmation}
+              disabled={busy}
+              autoComplete="off"
+              onChange={(event) => setDeleteConfirmation(event.target.value)}
+            />
+            {deleteError && (
+              <p role="alert" className="text-sm text-red-700">
+                {deleteError}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-3">
+              <button
+                className={styles.danger}
+                disabled={
+                  busy || deleteConfirmation.trim() !== deleting?.certificateId
+                }
+                onClick={() => void deleteCertificate()}
+              >
+                {busy ? "Deleting…" : "Permanently delete"}
+              </button>
+              <button
+                className={styles.button}
+                disabled={busy}
+                onClick={() => setDeleting(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
         <footer className={styles.footer}>
           TalentYug Pvt. Ltd. · Private certificate studio
           <br />
-          Only the designated company administrator can issue or revoke records.
+          Only the designated company administrator can issue, revoke or delete
+          records.
         </footer>
       </div>
     </main>

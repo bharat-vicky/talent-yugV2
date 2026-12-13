@@ -207,7 +207,10 @@
 .primary:hover {
   background: #123e5c;
 }
-.page button:disabled {
+.page button:disabled,
+.button:disabled,
+.danger:disabled,
+.primary:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }

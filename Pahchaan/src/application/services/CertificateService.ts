@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { Binary, ObjectId } from "mongodb";
 import { z } from "zod";
-import { collection } from "@/infrastructure/transaction";
+import { collection, withTransaction } from "@/infrastructure/transaction";
 import { HttpError } from "@/lib/http";
 import { renderCertificate } from "@/lib/certificate-render";
 
@@ -149,7 +149,7 @@ export class CertificateService {
     } catch (error) {
       if ((error as { code?: number }).code === 11000)
         throw new HttpError(
-          "This certificate ID already exists. Revoke it if needed and issue a new ID; existing records cannot be overwritten.",
+          "This certificate ID already exists. To correct it, revoke and permanently delete the old record, then issue again with the same ID. The replacement will have a new QR link.",
           409,
         );
       throw error;
@@ -221,5 +221,37 @@ export class CertificateService {
     );
     if (!record && !(await certificates.findOne({ _id: new ObjectId(id) })))
       throw new HttpError("Certificate not found", 404);
+  }
+
+  static async deleteRevoked(id: string, confirmationId: string) {
+    if (!ObjectId.isValid(id))
+      throw new HttpError("Certificate not found", 404);
+    await withTransaction(async () => {
+      const certificates = await collection("certificates");
+      const record = await certificates.findOne(
+        { _id: new ObjectId(id) },
+        { projection: { certificateId: 1, status: 1 } },
+      );
+      if (!record) throw new HttpError("Certificate not found", 404);
+      if (record.status !== "revoked")
+        throw new HttpError("Revoke this certificate before deleting it.", 409);
+      if (confirmationId !== record.certificateId)
+        throw new HttpError(
+          "Type the exact certificate ID to confirm deletion.",
+          400,
+        );
+      const deleted = await certificates.deleteOne({
+        _id: record._id,
+        status: "revoked",
+        certificateId: confirmationId,
+      });
+      if (deleted.deletedCount !== 1)
+        throw new HttpError("Certificate changed. Refresh and try again.", 409);
+      // Remove preserved artifact revisions too; deleting only the main row
+      // would leave the candidate's certificate files in the database.
+      await (
+        await collection("certificate_artifact_revisions")
+      ).deleteMany({ certificateRecordId: record._id });
+    });
   }
 }
