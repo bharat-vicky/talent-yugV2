@@ -50,6 +50,45 @@ module.exports = async function ({
   };
   let record;
   try {
+    await test("Certificate caption renders from vector paths without any installed font", async () => {
+      const { certificateCaption } = from("lib/certificate-caption.ts");
+      const svg = certificateCaption(1200, 120);
+      assert(!/<text\b|font-family|href=|<image\b/i.test(svg.toString()));
+      assert(svg.toString().includes("<path"));
+      const caption = await sharp(svg).png().toBuffer();
+      fs.mkdirSync(path.join(__dirname, "../docs/test-results"), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(
+          __dirname,
+          "../docs/test-results/certificate-caption-outline.png",
+        ),
+        caption,
+      );
+      const { data, info } = await sharp(caption)
+        .removeAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let ink = 0,
+        left = info.width,
+        right = 0,
+        top = info.height,
+        bottom = 0;
+      for (let y = 0; y < info.height; y++)
+        for (let x = 0; x < info.width; x++) {
+          if (data[(y * info.width + x) * info.channels] < 100) {
+            ink++;
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+          }
+        }
+      assert(ink > 5000);
+      assert(left > 0 && right < info.width - 1);
+      assert(top > 0 && bottom < info.height - 1);
+    });
     await test("Certificate issuer denies anonymous, ordinary owners and unverified admin accounts", async () => {
       for (const session of [
         null,

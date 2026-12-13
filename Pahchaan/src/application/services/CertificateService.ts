@@ -127,6 +127,7 @@ export class CertificateService {
       ...data,
       token,
       status: "active",
+      captionRenderer: "outline-v1",
       createdAt: new Date(),
       createdBy: actorId,
       sourceHash: digest(source),

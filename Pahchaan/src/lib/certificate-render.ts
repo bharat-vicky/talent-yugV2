@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { certificateCaption } from "./certificate-caption";
 import QRCode from "qrcode";
 import { jsPDF } from "jspdf";
 import { HttpError } from "@/lib/http";
@@ -61,9 +62,7 @@ export async function renderCertificate(
     errorCorrectionLevel: "M",
     color: { dark: "#163f58", light: "#ffffff" },
   });
-  const label = Buffer.from(
-    `<svg width="${side}" height="${caption}"><rect width="100%" height="100%" fill="white"/><text x="50%" y="60%" text-anchor="middle" font-family="sans-serif" font-size="${Math.round(caption * 0.3)}" fill="#163f58">SCAN TO VERIFY · TALENTYUG</text></svg>`,
-  );
+  const label = certificateCaption(side, caption);
   const png = await sharp(image)
     .composite([
       { input: qr, left, top },

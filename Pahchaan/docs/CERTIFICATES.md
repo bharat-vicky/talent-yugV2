@@ -27,3 +27,7 @@ Pages and file endpoints return `no-store`, `noindex`, `nofollow` and `no-referr
 The repository-root `certificates/` source folder is excluded from Git and Docker build context. Never copy certificates into `public/`. Stored PNG/PDF bytes consume MongoDB storage: inspect actual artifact sizes and back up the certificates collection before database migrations. There is no destructive data retention policy for certificates.
 
 The registry is implemented in the existing Pahchaan backend so the static marketing app remains static. The existing Coolify gateway and Vercel `/pahchaan` routing support the routes without extra proxy configuration. Database indexes are created when the administrator first lists or issues records. Deployment credentials must permit creation of those indexes.
+
+## QR caption rendering
+
+The fixed caption is SVG path artwork. It contains no SVG text nodes and requires no system fonts, font downloads or font configuration in Docker. This prevents missing-glyph boxes in both PNG and PDF exports on slim Linux servers. Previously issued files retain their original bytes until an explicitly authorised, audited rendering correction; old downloaded copies must be replaced with fresh downloads.
